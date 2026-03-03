@@ -1,0 +1,1652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>TyreBatt Pro — Sri Lankan Tyre &amp; Battery Shop</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+    body{font-family:'Inter',sans-serif;margin:0}
+    .fade-in{animation:fadeIn .35s ease-out}
+    @keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+    .pulse-ring{animation:pulseR 1.4s ease-in-out infinite}
+    @keyframes pulseR{0%,100%{transform:scale(.85);opacity:.6}50%{transform:scale(1);opacity:1}}
+    .slide-in{animation:slideIn .3s ease-out}
+    @keyframes slideIn{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:translateX(0)}}
+    .slide-up{animation:slideUp .3s ease-out}
+    @keyframes slideUp{from{opacity:0;transform:translateY(30px)}to{opacity:1;transform:translateY(0)}}
+    .shake{animation:shake .4s ease-in-out}
+    @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+    .spin-anim{animation:spinA 1s linear infinite}
+    @keyframes spinA{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+    ::-webkit-scrollbar{width:5px}::-webkit-scrollbar-thumb{background:#94a3b8;border-radius:4px}
+    .glow-amber{box-shadow:0 0 20px rgba(245,158,11,.15)}
+    .glow-emerald{box-shadow:0 0 20px rgba(16,185,129,.15)}
+    .glow-red{box-shadow:0 0 20px rgba(239,68,68,.2)}
+    @media print{
+      .no-print{display:none!important}
+      .print-only{display:block!important}
+      body{background:#fff!important}
+    }
+    .print-only{display:none}
+    .modal-overlay{background:rgba(0,0,0,.5);backdrop-filter:blur(4px)}
+  </style>
+  <script>
+    tailwind.config={theme:{extend:{colors:{
+      brand:{50:'#eff6ff',100:'#dbeafe',200:'#bfdbfe',300:'#93c5fd',400:'#60a5fa',500:'#3b82f6',600:'#2563eb',700:'#1d4ed8',800:'#1e40af',900:'#1e3a8a'},
+      srilanka:{gold:'#FFBE29',maroon:'#8B0000',orange:'#FF6600',green:'#006400'}
+    }}}}
+  </script>
+</head>
+<body class="bg-gray-50 min-h-screen">
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useCallback,useMemo,useEffect,useRef}=React;
+
+/* ═══════════════════════════════════════
+   CURRENCY FORMATTER — LKR
+   ═══════════════════════════════════════ */
+const formatLKR=(amount)=>'Rs. '+Number(amount).toLocaleString('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
+const formatLKRShort=(amount)=>{
+  if(amount>=1000000) return 'Rs. '+(amount/1000000).toFixed(1)+'M';
+  if(amount>=100000) return 'Rs. '+(amount/1000).toFixed(0)+'K';
+  return 'Rs. '+Number(amount).toLocaleString('en-LK');
+};
+
+/* ═══════════════════════════════════════
+   SRI LANKAN DISTRICTS
+   ═══════════════════════════════════════ */
+const SL_DISTRICTS=['Colombo','Gampaha','Kalutara','Kandy','Matale','Nuwara Eliya','Galle','Matara','Hambantota','Jaffna','Kilinochchi','Mannar','Mullaitivu','Vavuniya','Batticaloa','Ampara','Trincomalee','Kurunegala','Puttalam','Anuradhapura','Polonnaruwa','Badulla','Monaragala','Ratnapura','Kegalle'];
+/* ═══════════════════════════════════════
+   🔗 GOOGLE SHEETS API CONNECTION
+   ═══════════════════════════════════════ */
+const API_URL = 'https://script.google.com/macros/s/AKfycbxq0km5-Zh96-mTHphan_4Vn7Qm0O1A4FiJWlygHickF8PFWC-RGarABeneYJmAWX7UMw/exec';
+
+const api = {
+  get: async (action) => {
+    try {
+      const res = await fetch(`${API_URL}?action=${action}`);
+      const data = await res.json();
+      if (data.success) return data.data;
+      throw new Error(data.error || 'API error');
+    } catch (err) {
+      console.error('API GET Error:', err);
+      return null;
+    }
+  },
+  post: async (action, data) => {
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, data }),
+        redirect: 'follow'
+      });
+      return await res.json();
+    } catch (err) {
+      console.error('API POST Error:', err);
+      return { success: false, error: err.message };
+    }
+  },
+  syncInBackground: (action, data) => {
+    api.post(action, data).then(res => {
+      if (!res.success) console.warn('Sync failed:', res.error);
+    }).catch(err => console.warn('Sync error:', err));
+  }
+};
+/* ═══════════════════════════════════════
+   PRODUCT CATALOG — WITH COST PRICE
+   ═══════════════════════════════════════ */
+const INITIAL_PRODUCTS=[
+  {id:'T001',category:'Tyre',type:'Radial',name:'Radial Standard',brand:'DSI',size:'185/65 R15',price:18500,costPrice:12500,warranty:36,stock:45,minStock:10,description:'All-season radial tyre ideal for sedans like Toyota Axio, Honda Grace'},
+  {id:'T002',category:'Tyre',type:'Tubeless',name:'Tubeless Premium',brand:'CEAT',size:'205/55 R16',price:27500,costPrice:19000,warranty:48,stock:30,minStock:8,description:'Premium tubeless for smooth highway rides'},
+  {id:'T003',category:'Tyre',type:'All-Terrain',name:'All-Terrain AT',brand:'Maxxis',size:'265/70 R17',price:48500,costPrice:33000,warranty:60,stock:5,minStock:6,description:'Rugged all-terrain for SUVs — perfect for upcountry terrain'},
+  {id:'T004',category:'Tyre',type:'Performance',name:'Performance Sport',brand:'Michelin',size:'225/45 R18',price:62000,costPrice:45000,warranty:48,stock:18,minStock:5,description:'High-performance sport tyre for speed enthusiasts'},
+  {id:'T005',category:'Tyre',type:'Heavy Duty',name:'Heavy Duty Truck',brand:'Bridgestone',size:'295/80 R22.5',price:85000,costPrice:60000,warranty:60,stock:3,minStock:5,description:'Commercial heavy-duty truck tyre for long-haul transport'},
+  {id:'T006',category:'Tyre',type:'Budget',name:'Economy Budget',brand:'DSI',size:'155/70 R13',price:9800,costPrice:6500,warranty:24,stock:60,minStock:15,description:'Budget-friendly tyre for city driving'},
+  {id:'T007',category:'Tyre',type:'Three-Wheeler',name:'Three-Wheeler Special',brand:'DSI',size:'4.00-8',price:4200,costPrice:2800,warranty:18,stock:80,minStock:20,description:'Specially designed for three-wheelers (tuk-tuks)'},
+  {id:'T008',category:'Tyre',type:'Van',name:'Van & Minibus',brand:'Dunlop',size:'195/70 R15C',price:22000,costPrice:15500,warranty:36,stock:25,minStock:8,description:'Commercial van tyre for Toyota HiAce, Nissan Caravan'},
+  {id:'B001',category:'Battery',type:'Lead-Acid',name:'Lead-Acid Standard',brand:'Dagenite',specs:'12V 45Ah',price:16500,costPrice:11000,warranty:24,stock:35,minStock:10,description:'Standard flooded lead-acid — most popular in Sri Lanka'},
+  {id:'B002',category:'Battery',type:'AGM',name:'AGM Premium',brand:'Amaron',specs:'12V 60Ah',price:32000,costPrice:22000,warranty:48,stock:20,minStock:6,description:'Absorbent Glass Mat for start-stop vehicles & hybrid cars'},
+  {id:'B003',category:'Battery',type:'Lithium-Ion',name:'Lithium-Ion EV',brand:'Lucas',specs:'48V 100Ah',price:185000,costPrice:135000,warranty:72,stock:2,minStock:3,description:'Lithium-ion pack for electric vehicles & EV conversions'},
+  {id:'B004',category:'Battery',type:'Deep Cycle',name:'Deep Cycle Marine',brand:'Exide',specs:'12V 80Ah',price:38500,costPrice:26000,warranty:36,stock:12,minStock:4,description:'Deep-cycle battery for marine, fishing boats & inverter backup'},
+  {id:'B005',category:'Battery',type:'Gel',name:'Gel Sealed',brand:'Dagenite',specs:'12V 55Ah',price:28000,costPrice:19500,warranty:36,stock:7,minStock:5,description:'Maintenance-free gel battery — ideal for Sri Lankan climate'},
+  {id:'B006',category:'Battery',type:'Heavy Duty',name:'Heavy Duty Truck',brand:'Exide',specs:'12V 150Ah',price:52000,costPrice:36000,warranty:30,stock:8,minStock:4,description:'Heavy-duty battery for trucks, buses & SLTB fleet'},
+  {id:'B007',category:'Battery',type:'Three-Wheeler',name:'Three-Wheeler Battery',brand:'Dagenite',specs:'12V 32Ah',price:8500,costPrice:5500,warranty:18,stock:50,minStock:15,description:'Compact battery designed for three-wheelers'},
+  {id:'B008',category:'Battery',type:'Solar',name:'Solar Deep Cycle',brand:'Lucas',specs:'12V 200Ah',price:72000,costPrice:50000,warranty:60,stock:6,minStock:3,description:'Solar energy storage battery — popular for rural installations'},
+];
+
+/* ═══════════════════════════════════════
+   ICON COMPONENTS
+   ═══════════════════════════════════════ */
+const Icons={
+  Warning:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg>),
+  Cart:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 100 4 2 2 0 000-4z"/></svg>),
+  Chart:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>),
+  Check:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>),
+  Search:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>),
+  Shield:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>),
+  Box:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>),
+  Download:({cls="w-4 h-4"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>),
+  Clock:({cls="w-4 h-4"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>),
+  Bell:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>),
+  Refresh:({cls="w-4 h-4"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>),
+  Plus:({cls="w-4 h-4"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4"/></svg>),
+  Trash:({cls="w-4 h-4"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>),
+  Edit:({cls="w-4 h-4"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>),
+  Printer:({cls="w-4 h-4"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/></svg>),
+  WhatsApp:({cls="w-4 h-4"})=>(<svg className={cls} viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>),
+  X:({cls="w-5 h-5"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>),
+  Undo:({cls="w-4 h-4"})=>(<svg xmlns="http://www.w3.org/2000/svg" className={cls} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M3 10h10a5 5 0 015 5v2M3 10l4-4m-4 4l4 4"/></svg>),
+};
+
+/* ═══════════════════════════════════════
+   TOAST NOTIFICATION
+   ═══════════════════════════════════════ */
+const Toast=({message,type,onClose})=>{
+  useEffect(()=>{const t=setTimeout(onClose,4000);return()=>clearTimeout(t)},[onClose]);
+  const styles={success:'bg-green-50 border-green-500 text-green-800',error:'bg-red-50 border-red-500 text-red-800',warning:'bg-amber-50 border-amber-500 text-amber-800',info:'bg-blue-50 border-blue-500 text-blue-800'};
+  const icons={success:<Icons.Check cls="w-5 h-5 text-green-500"/>,error:<Icons.Warning cls="w-5 h-5 text-red-500"/>,warning:<Icons.Warning cls="w-5 h-5 text-amber-500"/>,info:<Icons.Bell cls="w-5 h-5 text-blue-500"/>};
+  return(
+    <div className={`fixed top-5 right-5 z-[100] slide-in flex items-center gap-3 px-5 py-3.5 rounded-xl border-l-4 shadow-2xl max-w-md ${styles[type]}`}>
+      {icons[type]}<span className="text-sm font-medium flex-1">{message}</span>
+      <button onClick={onClose} className="text-lg font-bold opacity-40 hover:opacity-100 ml-2">&times;</button>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   CONFIRM DIALOG
+   ═══════════════════════════════════════ */
+const ConfirmDialog=({open,title,message,confirmText='Confirm',cancelText='Cancel',type='info',onConfirm,onCancel})=>{
+  if(!open) return null;
+  const colors={info:'bg-brand-600 hover:bg-brand-700',danger:'bg-red-600 hover:bg-red-700',success:'bg-green-600 hover:bg-green-700',warning:'bg-amber-600 hover:bg-amber-700'};
+  return(
+    <div className="fixed inset-0 z-[90] modal-overlay flex items-center justify-center p-4" onClick={onCancel}>
+      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 slide-up" onClick={e=>e.stopPropagation()}>
+        <div className="text-center">
+          <div className={`w-16 h-16 mx-auto rounded-full flex items-center justify-center mb-4 ${type==='danger'?'bg-red-100':'bg-brand-100'}`}>
+            <span className="text-3xl">{type==='danger'?'⚠️':type==='success'?'✅':'❓'}</span>
+          </div>
+          <h3 className="text-lg font-extrabold text-gray-800">{title}</h3>
+          <p className="text-sm text-gray-500 mt-2">{message}</p>
+        </div>
+        <div className="flex gap-3 mt-6">
+          <button onClick={onCancel} className="flex-1 px-4 py-3 rounded-xl border-2 border-gray-200 text-sm font-bold text-gray-600 hover:bg-gray-50 transition">{cancelText}</button>
+          <button onClick={onConfirm} className={`flex-1 px-4 py-3 rounded-xl text-sm font-bold text-white transition ${colors[type]}`}>{confirmText}</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   MODAL WRAPPER
+   ═══════════════════════════════════════ */
+const Modal=({open,onClose,title,children,wide})=>{
+  if(!open) return null;
+  return(
+    <div className="fixed inset-0 z-[80] modal-overlay flex items-start justify-center p-4 overflow-y-auto" onClick={onClose}>
+      <div className={`bg-white rounded-2xl shadow-2xl ${wide?'max-w-4xl':'max-w-2xl'} w-full my-8 slide-up`} onClick={e=>e.stopPropagation()}>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+          <h3 className="text-lg font-extrabold text-gray-800">{title}</h3>
+          <button onClick={onClose} className="p-2 rounded-lg hover:bg-gray-100 transition"><Icons.X cls="w-5 h-5 text-gray-400"/></button>
+        </div>
+        <div className="p-6">{children}</div>
+      </div>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   WHATSAPP HELPER
+   ═══════════════════════════════════════ */
+const openWhatsApp=(phone,message)=>{
+  const clean='94'+phone.slice(1);
+  window.open(`https://wa.me/${clean}?text=${encodeURIComponent(message)}`, '_blank');
+};
+/* ═══════════════════════════════════════
+   LOADING SCREEN
+   ═══════════════════════════════════════ */
+const LoadingScreen=()=>(
+  <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-blue-50">
+    <div className="text-center">
+      <div className="w-16 h-16 border-4 border-brand-200 border-t-brand-600 rounded-full mx-auto" style={{animation:'spin 1s linear infinite'}}></div>
+      <h2 className="text-xl font-extrabold text-gray-800 mt-6">TyreBatt<span className="text-brand-500">Pro</span> 🇱🇰</h2>
+      <p className="text-sm text-gray-400 mt-2">Loading data from Google Sheets...</p>
+    </div>
+  </div>
+);
+
+/* ═══════════════════════════════════════
+   SYNC STATUS INDICATOR
+   ═══════════════════════════════════════ */
+const SyncStatus=({status,lastSync,onSync})=>{
+  const colors={synced:'bg-green-400',syncing:'bg-yellow-400 pulse-ring',error:'bg-red-400',offline:'bg-gray-400'};
+  const labels={synced:'Synced ✅',syncing:'Syncing...',error:'Sync Error ❌',offline:'Offline 📴'};
+  return(
+    <button onClick={onSync} className="flex items-center gap-2 bg-white/10 backdrop-blur rounded-full px-3 py-1.5 hover:bg-white/20 transition" title="Click to sync with Google Sheets">
+      <span className={`w-2 h-2 rounded-full ${colors[status]}`}></span>
+      <span className="text-[10px] font-medium text-gray-300">{labels[status]}</span>
+      {lastSync&&<span className="text-[10px] text-gray-500">{lastSync}</span>}
+    </button>
+  );
+};
+/* ═══════════════════════════════════════
+   NAVIGATION TABS
+   ═══════════════════════════════════════ */
+const NavTabs=({active,onChange,alertCount})=>{
+  const tabs=[
+    {id:'dashboard',label:'Dashboard',icon:'📊'},
+    {id:'catalog',label:'Products',icon:'📦'},
+    {id:'sale',label:'New Sale',icon:'🛒'},
+    {id:'sales',label:'Sales Report',icon:'📋'},
+    {id:'warranty',label:'Warranty',icon:'🛡️'},
+    {id:'returns',label:'Returns',icon:'🔄'},
+    {id:'alerts',label:'Alerts',icon:'🔔',badge:alertCount},
+    {id:'restock',label:'Restock',icon:'📥'},
+  ];
+  return(
+    <div className="flex flex-wrap gap-1.5 bg-white rounded-2xl p-2 shadow-lg shadow-gray-200/50 border border-gray-100 no-print">
+      {tabs.map(t=>(
+        <button key={t.id} onClick={()=>onChange(t.id)}
+          className={`relative flex items-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all duration-200
+            ${active===t.id?'bg-gradient-to-r from-brand-600 to-brand-700 text-white shadow-md shadow-brand-400/30':'text-gray-500 hover:bg-gray-100 hover:text-gray-700'}`}>
+          <span className="text-sm">{t.icon}</span><span className="hidden sm:inline">{t.label}</span>
+          {t.badge>0&&<span className="absolute -top-1 -right-1 w-5 h-5 flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold pulse-ring">{t.badge}</span>}
+        </button>
+      ))}
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   RECEIPT / INVOICE MODAL
+   ═══════════════════════════════════════ */
+const ReceiptModal=({open,onClose,sale,product})=>{
+  if(!open||!sale||!product) return null;
+  const handlePrint=()=>window.print();
+  return(
+    <div className="fixed inset-0 z-[85] modal-overlay flex items-start justify-center p-4 overflow-y-auto no-print" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full my-8 slide-up" onClick={e=>e.stopPropagation()}>
+        <div className="flex items-center justify-between px-6 py-3 border-b no-print">
+          <h3 className="font-bold text-gray-800">🧾 Receipt</h3>
+          <div className="flex gap-2">
+            <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-2 bg-brand-600 text-white text-xs font-bold rounded-lg hover:bg-brand-700 transition"><Icons.Printer/>Print</button>
+            <button onClick={()=>{
+              openWhatsApp(sale.phone,`🧾 TyreBattPro Receipt\n\nSale: ${sale.saleId}\nProduct: ${product.name} (${product.brand})\nQty: ${sale.quantity}\nTotal: Rs. ${sale.total.toLocaleString()}\nWarranty: ${product.warranty} months\nExpiry: ${sale.warrantyExpiry}\n\nThank you! 🇱🇰`);
+            }} className="flex items-center gap-1.5 px-3 py-2 bg-green-600 text-white text-xs font-bold rounded-lg hover:bg-green-700 transition"><Icons.WhatsApp/>WhatsApp</button>
+            <button onClick={onClose} className="p-2 rounded-lg hover:bg-gray-100"><Icons.X cls="w-5 h-5 text-gray-400"/></button>
+          </div>
+        </div>
+        {/* Printable receipt */}
+        <div className="p-8 print-receipt" id="receipt-content">
+          <div className="text-center border-b-2 border-gray-800 pb-4 mb-4">
+            <h1 className="text-2xl font-black">TyreBatt<span className="text-brand-600">Pro</span> 🇱🇰</h1>
+            <p className="text-xs text-gray-500 mt-1">Sri Lankan Tyre & Battery Shop</p>
+            <p className="text-xs text-gray-400">No. 123, Main Street, Colombo 10</p>
+            <p className="text-xs text-gray-400">📞 011-2345678 | 077-1234567</p>
+          </div>
+          <div className="flex justify-between text-xs text-gray-600 mb-4">
+            <div><span className="font-bold">Receipt #:</span> {sale.saleId}</div>
+            <div><span className="font-bold">Date:</span> {sale.date}</div>
+            <div><span className="font-bold">Time:</span> {sale.time}</div>
+          </div>
+          <div className="bg-gray-50 rounded-lg p-3 mb-4 text-xs">
+            <p className="font-bold text-gray-800">Customer: {sale.customer}</p>
+            <p className="text-gray-600">📱 {sale.phone} {sale.vehicle?`| 🚗 ${sale.vehicle}`:''} {sale.district?`| 📍 ${sale.district}`:''}</p>
+          </div>
+          <table className="w-full text-xs mb-4">
+            <thead><tr className="border-b-2 border-gray-800"><th className="text-left py-2">Product</th><th className="text-center py-2">Qty</th><th className="text-right py-2">Unit Price</th><th className="text-right py-2">Amount</th></tr></thead>
+            <tbody>
+              <tr className="border-b border-gray-200">
+                <td className="py-2"><p className="font-bold">{product.name}</p><p className="text-gray-400">{product.brand} | {product.type} | {product.size||product.specs}</p></td>
+                <td className="text-center py-2 font-bold">{sale.quantity}</td>
+                <td className="text-right py-2">Rs. {product.price.toLocaleString()}</td>
+                <td className="text-right py-2">Rs. {(product.price*sale.quantity).toLocaleString()}</td>
+              </tr>
+            </tbody>
+          </table>
+          {sale.discount>0&&(
+            <div className="flex justify-between text-xs mb-1">
+              <span>Subtotal:</span><span>Rs. {(product.price*sale.quantity).toLocaleString()}</span>
+            </div>
+          )}
+          {sale.discount>0&&(
+            <div className="flex justify-between text-xs mb-1 text-red-600">
+              <span>Discount ({sale.discountType==='percent'?sale.discountValue+'%':'Fixed'}):</span>
+              <span>- Rs. {sale.discount.toLocaleString()}</span>
+            </div>
+          )}
+          <div className="flex justify-between text-base font-extrabold border-t-2 border-b-2 border-gray-800 py-2 mt-2">
+            <span>TOTAL (LKR):</span><span>Rs. {sale.total.toLocaleString()}</span>
+          </div>
+          <div className="flex justify-between text-xs mt-2 text-gray-600">
+            <span>Payment: {sale.paymentMethod}</span>
+          </div>
+          <div className="mt-4 bg-blue-50 rounded-lg p-3 text-xs">
+            <p className="font-bold text-blue-800">🛡️ Warranty Information</p>
+            <p className="text-blue-600">Period: {product.warranty} months | Expires: {sale.warrantyExpiry}</p>
+            <p className="text-blue-500 text-[10px] mt-1">Keep this receipt for warranty claims. Warranty void if product is misused.</p>
+          </div>
+          <div className="text-center mt-6 pt-4 border-t border-gray-200">
+            <p className="text-sm font-bold text-gray-600">Thank you for your purchase! 🙏</p>
+            <p className="text-[10px] text-gray-400 mt-1">TyreBattPro 🇱🇰 — Quality Tyres & Batteries Since 2020</p>
+            <p className="text-[10px] text-gray-300 mt-1">www.tyrebattpro.lk</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   PRODUCT FORM MODAL (ADD / EDIT)
+   ═══════════════════════════════════════ */
+const ProductFormModal=({open,onClose,onSave,editProduct,products})=>{
+  const [form,setForm]=useState({category:'Tyre',type:'',name:'',brand:'',size:'',specs:'',price:'',costPrice:'',warranty:'',stock:'',minStock:'',description:''});
+  const [errors,setErrors]=useState({});
+
+  useEffect(()=>{
+    if(editProduct){
+      setForm({...editProduct,price:String(editProduct.price),costPrice:String(editProduct.costPrice||''),warranty:String(editProduct.warranty),stock:String(editProduct.stock),minStock:String(editProduct.minStock)});
+    }else{
+      setForm({category:'Tyre',type:'',name:'',brand:'',size:'',specs:'',price:'',costPrice:'',warranty:'',stock:'',minStock:'',description:''});
+    }
+    setErrors({});
+  },[editProduct,open]);
+
+  const generateId=()=>{
+    const prefix=form.category==='Tyre'?'T':'B';
+    const existing=products.filter(p=>p.category===form.category).map(p=>parseInt(p.id.slice(1))).sort((a,b)=>b-a);
+    const next=(existing[0]||0)+1;
+    return prefix+String(next).padStart(3,'0');
+  };
+
+  const validate=()=>{
+    const e={};
+    if(!form.name.trim()) e.name='Required';
+    if(!form.brand.trim()) e.brand='Required';
+    if(!form.type.trim()) e.type='Required';
+    if(form.category==='Tyre'&&!form.size.trim()) e.size='Required';
+    if(form.category==='Battery'&&!form.specs.trim()) e.specs='Required';
+    if(!form.price||Number(form.price)<=0) e.price='Invalid price';
+    if(!form.costPrice||Number(form.costPrice)<=0) e.costPrice='Invalid cost';
+    if(!form.warranty||Number(form.warranty)<=0) e.warranty='Invalid';
+    if(!form.stock||Number(form.stock)<0) e.stock='Invalid';
+    if(!form.minStock||Number(form.minStock)<0) e.minStock='Invalid';
+    setErrors(e);
+    return Object.keys(e).length===0;
+  };
+
+  const handleSubmit=()=>{
+    if(!validate()) return;
+    const product={
+      id:editProduct?editProduct.id:generateId(),
+      category:form.category,type:form.type.trim(),name:form.name.trim(),brand:form.brand.trim(),
+      size:form.category==='Tyre'?form.size.trim():'',
+      specs:form.category==='Battery'?form.specs.trim():'',
+      price:Number(form.price),costPrice:Number(form.costPrice),
+      warranty:Number(form.warranty),stock:Number(form.stock),minStock:Number(form.minStock),
+      description:form.description.trim()
+    };
+    onSave(product,!!editProduct);
+    onClose();
+  };
+
+  if(!open) return null;
+  const ic=(f)=>`w-full rounded-xl border-2 px-3 py-2.5 text-sm outline-none transition ${errors[f]?'border-red-400 bg-red-50':'border-gray-200 focus:border-brand-500'}`;
+
+  return(
+    <Modal open={open} onClose={onClose} title={editProduct?'✏️ Edit Product':'➕ Add New Product'}>
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1">Category *</label>
+            <select value={form.category} onChange={e=>setForm(f=>({...f,category:e.target.value}))} disabled={!!editProduct}
+              className={`${ic('category')} ${editProduct?'opacity-60':''}`}>
+              <option value="Tyre">🛞 Tyre</option><option value="Battery">🔋 Battery</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1">Type *</label>
+            <input value={form.type} onChange={e=>setForm(f=>({...f,type:e.target.value}))} placeholder="e.g. Radial, AGM" className={ic('type')}/>
+            {errors.type&&<p className="text-[10px] text-red-500">{errors.type}</p>}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1">Product Name *</label>
+            <input value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))} placeholder="Product name" className={ic('name')}/>
+            {errors.name&&<p className="text-[10px] text-red-500">{errors.name}</p>}
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1">Brand *</label>
+            <input value={form.brand} onChange={e=>setForm(f=>({...f,brand:e.target.value}))} placeholder="e.g. DSI, CEAT" className={ic('brand')}/>
+            {errors.brand&&<p className="text-[10px] text-red-500">{errors.brand}</p>}
+          </div>
+        </div>
+        {form.category==='Tyre'?(
+          <div><label className="block text-xs font-bold text-gray-700 mb-1">Tyre Size *</label>
+            <input value={form.size} onChange={e=>setForm(f=>({...f,size:e.target.value}))} placeholder="e.g. 185/65 R15" className={ic('size')}/>
+            {errors.size&&<p className="text-[10px] text-red-500">{errors.size}</p>}</div>
+        ):(
+          <div><label className="block text-xs font-bold text-gray-700 mb-1">Battery Specs *</label>
+            <input value={form.specs} onChange={e=>setForm(f=>({...f,specs:e.target.value}))} placeholder="e.g. 12V 45Ah" className={ic('specs')}/>
+            {errors.specs&&<p className="text-[10px] text-red-500">{errors.specs}</p>}</div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="block text-xs font-bold text-gray-700 mb-1">Selling Price (LKR) *</label>
+            <input type="number" value={form.price} onChange={e=>setForm(f=>({...f,price:e.target.value}))} placeholder="18500" className={ic('price')}/>
+            {errors.price&&<p className="text-[10px] text-red-500">{errors.price}</p>}</div>
+          <div><label className="block text-xs font-bold text-gray-700 mb-1">Cost Price (LKR) *</label>
+            <input type="number" value={form.costPrice} onChange={e=>setForm(f=>({...f,costPrice:e.target.value}))} placeholder="12500" className={ic('costPrice')}/>
+            {errors.costPrice&&<p className="text-[10px] text-red-500">{errors.costPrice}</p>}</div>
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          <div><label className="block text-xs font-bold text-gray-700 mb-1">Warranty (months) *</label>
+            <input type="number" value={form.warranty} onChange={e=>setForm(f=>({...f,warranty:e.target.value}))} placeholder="36" className={ic('warranty')}/>
+            {errors.warranty&&<p className="text-[10px] text-red-500">{errors.warranty}</p>}</div>
+          <div><label className="block text-xs font-bold text-gray-700 mb-1">Stock *</label>
+            <input type="number" value={form.stock} onChange={e=>setForm(f=>({...f,stock:e.target.value}))} placeholder="45" className={ic('stock')}/>
+            {errors.stock&&<p className="text-[10px] text-red-500">{errors.stock}</p>}</div>
+          <div><label className="block text-xs font-bold text-gray-700 mb-1">Min Stock *</label>
+            <input type="number" value={form.minStock} onChange={e=>setForm(f=>({...f,minStock:e.target.value}))} placeholder="10" className={ic('minStock')}/>
+            {errors.minStock&&<p className="text-[10px] text-red-500">{errors.minStock}</p>}</div>
+        </div>
+        <div>
+          <label className="block text-xs font-bold text-gray-700 mb-1">Description</label>
+          <textarea value={form.description} onChange={e=>setForm(f=>({...f,description:e.target.value}))} rows={2} placeholder="Product description..." className="w-full rounded-xl border-2 border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-brand-500 transition"/>
+        </div>
+        {form.price&&form.costPrice&&Number(form.costPrice)>0&&(
+          <div className="bg-green-50 rounded-lg p-3 text-xs text-green-700">
+            <span className="font-bold">Profit per unit:</span> Rs. {(Number(form.price)-Number(form.costPrice)).toLocaleString()} ({((Number(form.price)-Number(form.costPrice))/Number(form.costPrice)*100).toFixed(1)}% margin)
+          </div>
+        )}
+        <button onClick={handleSubmit} className="w-full py-3 rounded-xl bg-brand-600 text-white font-bold text-sm hover:bg-brand-700 transition">
+          {editProduct?'✏️ Update Product':'➕ Add Product'}
+        </button>
+      </div>
+    </Modal>
+  );
+};
+
+/* ═══════════════════════════════════════
+   DASHBOARD — WITH PROFIT TRACKING
+   ═══════════════════════════════════════ */
+const Dashboard=({products,sales})=>{
+  const totalTyreStock=products.filter(p=>p.category==='Tyre').reduce((a,p)=>a+p.stock,0);
+  const totalBatteryStock=products.filter(p=>p.category==='Battery').reduce((a,p)=>a+p.stock,0);
+  const totalRevenue=sales.reduce((a,s)=>a+s.total,0);
+  const totalProfit=sales.reduce((a,s)=>{
+    const prod=products.find(p=>p.id===s.productId);
+    if(!prod) return a;
+    return a+((prod.price-(prod.costPrice||0))*s.quantity)-(s.discount||0);
+  },0);
+  const todaySales=sales.filter(s=>{const d=new Date();return s.date===d.toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'})});
+  const todayRevenue=todaySales.reduce((a,s)=>a+s.total,0);
+  const lowStockItems=products.filter(p=>p.stock<=p.minStock);
+  const totalInventoryValue=products.reduce((a,p)=>a+p.price*p.stock,0);
+
+  const topSelling=useMemo(()=>{
+    const map={};sales.forEach(s=>{map[s.productId]=(map[s.productId]||0)+s.quantity});
+    return Object.entries(map).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([id,qty])=>({product:products.find(p=>p.id===id),qty})).filter(x=>x.product);
+  },[sales,products]);
+
+  const statCards=[
+    {label:'Tyres in Stock',value:totalTyreStock,icon:'🛞',gradient:'from-amber-500 to-orange-600',sub:`${products.filter(p=>p.category==='Tyre').length} variants`},
+    {label:'Batteries in Stock',value:totalBatteryStock,icon:'🔋',gradient:'from-emerald-500 to-teal-600',sub:`${products.filter(p=>p.category==='Battery').length} variants`},
+    {label:'Total Revenue',value:formatLKRShort(totalRevenue),icon:'💰',gradient:'from-violet-500 to-purple-600',sub:`${sales.length} sales`,small:true},
+    {label:'Total Profit',value:formatLKRShort(totalProfit),icon:'📈',gradient:'from-green-500 to-emerald-600',sub:totalRevenue>0?`${(totalProfit/totalRevenue*100).toFixed(1)}% margin`:'N/A',small:true},
+    {label:"Today's Revenue",value:formatLKRShort(todayRevenue),icon:'📅',gradient:'from-cyan-500 to-blue-600',sub:`${todaySales.length} sale(s) today`,small:true},
+    {label:'Low Stock',value:lowStockItems.length,icon:'⚠️',gradient:lowStockItems.length>0?'from-red-500 to-rose-600':'from-green-500 to-emerald-600',sub:lowStockItems.length>0?'Action required':'All healthy'},
+  ];
+
+  return(
+    <div className="space-y-6 fade-in">
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        {statCards.map(s=>(
+          <div key={s.label} className={`relative overflow-hidden rounded-2xl p-4 sm:p-5 text-white shadow-xl bg-gradient-to-br ${s.gradient} hover:scale-[1.02] transition-transform duration-300`}>
+            <div className="absolute top-1 right-2 text-3xl opacity-20">{s.icon}</div>
+            <p className="text-[10px] font-bold uppercase tracking-wider opacity-80">{s.label}</p>
+            <p className={`${s.small?'text-lg sm:text-xl':'text-2xl sm:text-3xl'} font-extrabold mt-1`}>{s.value}</p>
+            <p className="text-[10px] mt-1.5 opacity-70">{s.sub}</p>
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
+          <div className="bg-gradient-to-r from-red-500 to-rose-600 px-5 py-3 flex items-center gap-2">
+            <Icons.Warning cls="w-5 h-5 text-white"/><h3 className="text-white font-bold text-sm">Stock Alerts ({lowStockItems.length})</h3>
+          </div>
+          <div className="p-4 max-h-80 overflow-y-auto space-y-2">
+            {lowStockItems.length===0?(
+              <div className="text-center py-8 text-gray-400"><Icons.Check cls="w-10 h-10 mx-auto mb-2 text-green-400"/><p className="font-medium">All stock levels healthy! 🇱🇰</p></div>
+            ):lowStockItems.map(p=>(
+              <div key={p.id} className={`flex items-center gap-3 p-3 rounded-xl border ${p.stock===0?'bg-red-50 border-red-200':'bg-amber-50 border-amber-200'}`}>
+                <span className="text-2xl">{p.category==='Tyre'?'🛞':'🔋'}</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-bold text-gray-800 truncate">{p.name}</p>
+                  <p className="text-xs text-gray-500">{p.brand} · {p.type}</p>
+                </div>
+                <div className="text-right">
+                  <p className={`text-lg font-extrabold ${p.stock===0?'text-red-600':'text-amber-600'}`}>{p.stock}</p>
+                  <p className="text-[10px] text-gray-400">min: {p.minStock}</p>
+                </div>
+                {p.stock===0&&<span className="px-2 py-0.5 bg-red-600 text-white text-[10px] font-bold rounded-full animate-pulse">OUT</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
+          <div className="bg-gradient-to-r from-brand-600 to-brand-700 px-5 py-3 flex items-center gap-2">
+            <Icons.Chart cls="w-5 h-5 text-white"/><h3 className="text-white font-bold text-sm">Top Selling Products</h3>
+          </div>
+          <div className="p-4 space-y-2">
+            {topSelling.length===0?(
+              <div className="text-center py-8 text-gray-400"><p className="font-medium">No sales data yet</p></div>
+            ):topSelling.map((item,i)=>{
+              const maxQ=topSelling[0]?.qty||1;
+              return(
+                <div key={item.product.id} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50 hover:bg-brand-50 transition">
+                  <span className={`w-7 h-7 flex items-center justify-center rounded-full text-xs font-bold text-white ${i===0?'bg-yellow-500':i===1?'bg-gray-400':'bg-gray-300'}`}>{i+1}</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-gray-800 truncate">{item.product.name} <span className="text-gray-400 font-normal text-xs">({item.product.brand})</span></p>
+                    <div className="mt-1 h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                      <div className="h-full bg-brand-500 rounded-full" style={{width:`${(item.qty/maxQ)*100}%`}}></div>
+                    </div>
+                  </div>
+                  <span className="text-sm font-extrabold text-brand-600">{item.qty} sold</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      {/* Recent Sales */}
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-5">
+        <h3 className="text-sm font-bold text-gray-800 mb-4 flex items-center gap-2"><Icons.Clock cls="w-5 h-5 text-brand-500"/>Recent Sales</h3>
+        {sales.slice(0,5).length===0?<p className="text-center text-gray-400 py-6 text-sm">No recent sales</p>:
+          <div className="space-y-2">{sales.slice(0,5).map(s=>{
+            const prod=products.find(p=>p.id===s.productId)||{};
+            return(
+              <div key={s.saleId} className="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-50 transition border border-gray-100">
+                <span className="text-lg">{prod.category==='Tyre'?'🛞':'🔋'}</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-bold text-gray-800">{s.customer} <span className="text-gray-400 font-normal">— {prod.name}</span></p>
+                  <p className="text-[10px] text-gray-400">{s.date} · Qty: {s.quantity} {s.discount>0?`· Discount: Rs.${s.discount.toLocaleString()}`:''}</p>
+                </div>
+                <span className="text-sm font-extrabold text-green-600">{formatLKR(s.total)}</span>
+              </div>
+            );
+          })}</div>
+        }
+      </div>
+      {/* Stock Bars */}
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-5">
+        <h3 className="text-sm font-bold text-gray-800 mb-4 flex items-center gap-2"><Icons.Box cls="w-5 h-5 text-brand-500"/>Inventory Level Overview</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {products.map(p=>{
+            const pct=Math.min((p.stock/(p.minStock*5))*100,100);
+            const color=p.stock===0?'bg-red-500':p.stock<=p.minStock?'bg-amber-500':'bg-emerald-500';
+            return(
+              <div key={p.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-gray-50 transition">
+                <span className="text-lg">{p.category==='Tyre'?'🛞':'🔋'}</span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold text-gray-700 truncate">{p.id} · {p.name}</p>
+                    <span className={`text-xs font-bold ml-2 ${p.stock===0?'text-red-600':p.stock<=p.minStock?'text-amber-600':'text-emerald-600'}`}>{p.stock}</span>
+                  </div>
+                  <div className="mt-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${color}`} style={{width:`${pct}%`}}></div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   PRODUCT CATALOG — WITH ADD/EDIT/DELETE
+   ═══════════════════════════════════════ */
+const ProductCatalog=({products,onAddProduct,onEditProduct,onDeleteProduct})=>{
+  const [filter,setFilter]=useState('All');
+  const [typeFilter,setTypeFilter]=useState('All');
+  const [search,setSearch]=useState('');
+  const [sortBy,setSortBy]=useState('name');
+  const [showAddModal,setShowAddModal]=useState(false);
+  const [editProd,setEditProd]=useState(null);
+  const [deleteConfirm,setDeleteConfirm]=useState(null);
+
+  const types=useMemo(()=>{
+    const cats=filter==='All'?products:products.filter(p=>p.category===filter);
+    return['All',...new Set(cats.map(p=>p.type))];
+  },[products,filter]);
+
+  const filtered=useMemo(()=>{
+    let result=products.filter(p=>{
+      const matchCat=filter==='All'||p.category===filter;
+      const matchType=typeFilter==='All'||p.type===typeFilter;
+      const matchSearch=p.name.toLowerCase().includes(search.toLowerCase())||p.brand.toLowerCase().includes(search.toLowerCase())||p.id.toLowerCase().includes(search.toLowerCase())||p.type.toLowerCase().includes(search.toLowerCase());
+      return matchCat&&matchType&&matchSearch;
+    });
+    if(sortBy==='name') result.sort((a,b)=>a.name.localeCompare(b.name));
+    else if(sortBy==='price-low') result.sort((a,b)=>a.price-b.price);
+    else if(sortBy==='price-high') result.sort((a,b)=>b.price-a.price);
+    else if(sortBy==='stock-low') result.sort((a,b)=>a.stock-b.stock);
+    else if(sortBy==='profit') result.sort((a,b)=>(b.price-b.costPrice)-(a.price-a.costPrice));
+    return result;
+  },[products,filter,typeFilter,search,sortBy]);
+
+  return(
+    <div className="space-y-4 fade-in">
+      <div className="flex flex-col lg:flex-row gap-3">
+        <div className="relative flex-1">
+          <Icons.Search cls="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search by name, brand, type, or ID..."
+            className="w-full pl-10 pr-4 py-3 rounded-xl border-2 border-gray-200 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-200 outline-none transition"/>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {['All','Tyre','Battery'].map(f=>(
+            <button key={f} onClick={()=>{setFilter(f);setTypeFilter('All');}}
+              className={`px-4 py-3 rounded-xl text-xs font-bold transition-all ${filter===f?'bg-brand-600 text-white shadow-md':'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'}`}>
+              {f==='All'?'📦 All':f==='Tyre'?'🛞 Tyres':'🔋 Batteries'}
+            </button>
+          ))}
+          <select value={sortBy} onChange={e=>setSortBy(e.target.value)}
+            className="px-3 py-3 rounded-xl border-2 border-gray-200 text-xs font-bold outline-none focus:border-brand-500 cursor-pointer bg-white">
+            <option value="name">Sort: Name</option><option value="price-low">Price: Low→High</option>
+            <option value="price-high">Price: High→Low</option><option value="stock-low">Stock: Low→High</option>
+            <option value="profit">Profit: High→Low</option>
+          </select>
+          <button onClick={()=>{setEditProd(null);setShowAddModal(true);}} className="flex items-center gap-1.5 px-4 py-3 rounded-xl bg-green-600 text-white text-xs font-bold hover:bg-green-700 transition shadow-md">
+            <Icons.Plus cls="w-4 h-4"/>Add Product
+          </button>
+        </div>
+      </div>
+      {types.length>2&&(
+        <div className="flex flex-wrap gap-1.5">
+          {types.map(t=><button key={t} onClick={()=>setTypeFilter(t)} className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition ${typeFilter===t?'bg-gray-800 text-white':'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}>{t}</button>)}
+        </div>
+      )}
+      <p className="text-xs text-gray-400">Showing {filtered.length} of {products.length} products</p>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {filtered.map(p=>{
+          const stockStatus=p.stock===0?{label:'OUT OF STOCK',color:'bg-red-100 text-red-700 border-red-200',dot:'bg-red-500'}
+            :p.stock<=p.minStock?{label:'LOW STOCK',color:'bg-amber-100 text-amber-700 border-amber-200',dot:'bg-amber-500'}
+            :{label:'IN STOCK',color:'bg-green-100 text-green-700 border-green-200',dot:'bg-green-500'};
+          const profit=p.price-(p.costPrice||0);
+          const margin=p.costPrice?((profit/p.costPrice)*100).toFixed(1):0;
+          return(
+            <div key={p.id} className={`bg-white rounded-2xl border shadow-md hover:shadow-xl transition-all duration-300 overflow-hidden group ${p.stock===0?'border-red-200 opacity-70':'border-gray-100'}`}>
+              <div className={`px-5 py-3 ${p.category==='Tyre'?'bg-gradient-to-r from-amber-50 to-orange-50':'bg-gradient-to-r from-emerald-50 to-teal-50'}`}>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono font-bold text-gray-400">{p.id}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-gray-800 text-white text-[9px] font-bold">{p.type}</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button onClick={()=>{setEditProd(p);setShowAddModal(true);}} className="p-1.5 rounded-lg hover:bg-white/80 transition opacity-0 group-hover:opacity-100" title="Edit"><Icons.Edit cls="w-3.5 h-3.5 text-blue-500"/></button>
+                    <button onClick={()=>setDeleteConfirm(p)} className="p-1.5 rounded-lg hover:bg-white/80 transition opacity-0 group-hover:opacity-100" title="Delete"><Icons.Trash cls="w-3.5 h-3.5 text-red-500"/></button>
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${stockStatus.color}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${stockStatus.dot}`}></span>{stockStatus.label}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div className="p-5">
+                <div className="flex items-start gap-3">
+                  <span className="text-3xl group-hover:scale-110 transition-transform">{p.category==='Tyre'?'🛞':'🔋'}</span>
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-base font-extrabold text-gray-800">{p.name}</h4>
+                    <p className="text-xs text-gray-500 mt-0.5">{p.brand} · {p.size||p.specs}</p>
+                  </div>
+                </div>
+                <p className="text-xs text-gray-400 mt-3 line-clamp-2">{p.description}</p>
+                <div className="grid grid-cols-2 gap-2 mt-4">
+                  <div className="bg-gray-50 rounded-lg p-2.5 text-center">
+                    <p className="text-[10px] text-gray-400 uppercase font-bold">Sell Price</p>
+                    <p className="text-xs font-extrabold text-gray-800 mt-0.5">Rs. {p.price.toLocaleString()}</p>
+                  </div>
+                  <div className="bg-green-50 rounded-lg p-2.5 text-center">
+                    <p className="text-[10px] text-gray-400 uppercase font-bold">Profit</p>
+                    <p className="text-xs font-extrabold text-green-600 mt-0.5">Rs. {profit.toLocaleString()} <span className="text-[9px] text-green-400">({margin}%)</span></p>
+                  </div>
+                  <div className="bg-blue-50 rounded-lg p-2.5 text-center">
+                    <p className="text-[10px] text-gray-400 uppercase font-bold">Warranty</p>
+                    <p className="text-xs font-bold text-blue-600 mt-0.5">🛡️ {p.warranty} mo</p>
+                  </div>
+                  <div className={`rounded-lg p-2.5 text-center ${p.stock===0?'bg-red-50':p.stock<=p.minStock?'bg-amber-50':'bg-green-50'}`}>
+                    <p className="text-[10px] text-gray-400 uppercase font-bold">Stock</p>
+                    <p className={`text-sm font-extrabold mt-0.5 ${p.stock===0?'text-red-600':p.stock<=p.minStock?'text-amber-600':'text-green-600'}`}>{p.stock}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {filtered.length===0&&<div className="text-center py-12 text-gray-400"><p className="font-medium">No products match your search.</p></div>}
+
+      <ProductFormModal open={showAddModal} onClose={()=>{setShowAddModal(false);setEditProd(null);}} onSave={editProd?onEditProduct:onAddProduct} editProduct={editProd} products={products}/>
+      <ConfirmDialog open={!!deleteConfirm} title="🗑️ Delete Product?" message={`"${deleteConfirm?.name}" (${deleteConfirm?.id}) permanently delete කරන්න? මේක undo කරන්න බැහැ!`}
+        confirmText="Delete" cancelText="Cancel" type="danger" onConfirm={()=>{onDeleteProduct(deleteConfirm.id);setDeleteConfirm(null);}} onCancel={()=>setDeleteConfirm(null)}/>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   SALE FORM — WITH DISCOUNT + RECEIPT + CONFIRM
+   ═══════════════════════════════════════ */
+const SaleFormAdvanced=({products,sales,onSale})=>{
+  const [customer,setCustomer]=useState('');
+  const [phone,setPhone]=useState('');
+  const [vehicle,setVehicle]=useState('');
+  const [district,setDistrict]=useState('');
+  const [productId,setProductId]=useState('');
+  const [quantity,setQuantity]=useState('');
+  const [paymentMethod,setPaymentMethod]=useState('Cash');
+  const [discountType,setDiscountType]=useState('percent');
+  const [discountValue,setDiscountValue]=useState('');
+  const [errors,setErrors]=useState({});
+  const [showConfirm,setShowConfirm]=useState(false);
+  const [showReceipt,setShowReceipt]=useState(false);
+  const [lastSale,setLastSale]=useState(null);
+  const [suggestions,setSuggestions]=useState([]);
+  const [showSuggestions,setShowSuggestions]=useState(false);
+
+  const selectedProduct=products.find(p=>p.id===productId);
+  const subtotal=selectedProduct?selectedProduct.price*(Number(quantity)||0):0;
+  const discountAmount=discountType==='percent'?(subtotal*(Number(discountValue)||0)/100):(Number(discountValue)||0);
+  const finalTotal=Math.max(subtotal-discountAmount,0);
+
+  // Customer auto-suggest
+  const handlePhoneChange=(val)=>{
+    setPhone(val);
+    if(val.length>=4){
+      const matches=sales.filter(s=>s.phone.startsWith(val)).reduce((acc,s)=>{
+        if(!acc.find(a=>a.phone===s.phone)) acc.push({customer:s.customer,phone:s.phone,vehicle:s.vehicle,district:s.district});
+        return acc;
+      },[]);
+      setSuggestions(matches.slice(0,5));
+      setShowSuggestions(matches.length>0);
+    }else{setShowSuggestions(false)}
+  };
+
+  const selectSuggestion=(s)=>{
+    setCustomer(s.customer);setPhone(s.phone);setVehicle(s.vehicle||'');setDistrict(s.district||'');
+    setShowSuggestions(false);
+  };
+
+  const validate=()=>{
+    const e={};
+    if(!customer.trim()) e.customer='Customer name required';
+    if(!phone.trim()) e.phone='Phone number required';
+    else if(!/^0(7[01245678])\d{7}$/.test(phone.trim())) e.phone='Valid SL mobile: 070/071/072/074/075/076/077/078';
+    if(!productId) e.productId='Select a product';
+    if(!quantity||Number(quantity)<1) e.quantity='Min quantity 1';
+    else if(selectedProduct&&Number(quantity)>selectedProduct.stock) e.quantity=`Only ${selectedProduct.stock} available`;
+    if(discountValue&&Number(discountValue)<0) e.discount='Invalid discount';
+    if(discountType==='percent'&&Number(discountValue)>100) e.discount='Max 100%';
+    if(discountAmount>subtotal) e.discount='Discount exceeds subtotal';
+    setErrors(e);
+    return Object.keys(e).length===0;
+  };
+
+  const handleSubmit=(e)=>{
+    e.preventDefault();
+    if(!validate()) return;
+    setShowConfirm(true);
+  };
+
+  const confirmSale=()=>{
+    setShowConfirm(false);
+    const saleData={customer:customer.trim(),phone:phone.trim(),vehicle:vehicle.trim(),district,productId,
+      quantity:Number(quantity),total:finalTotal,discount:discountAmount,discountType,discountValue:Number(discountValue)||0,paymentMethod};
+    const saleRecord=onSale(saleData);
+    if(saleRecord){
+      setLastSale(saleRecord);
+      setShowReceipt(true);
+      setCustomer('');setPhone('');setVehicle('');setDistrict('');setProductId('');setQuantity('');setDiscountValue('');setPaymentMethod('Cash');setErrors({});
+    }
+  };
+
+  const inputCls=(field)=>`w-full rounded-xl border-2 px-4 py-3 text-sm outline-none transition-all duration-200
+    ${errors[field]?'border-red-400 bg-red-50 shake':'border-gray-200 bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-200'}`;
+  const availableTyres=products.filter(p=>p.category==='Tyre'&&p.stock>0);
+  const availableBatteries=products.filter(p=>p.category==='Battery'&&p.stock>0);
+
+  return(
+    <div className="fade-in bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden">
+      <div className="bg-gradient-to-r from-brand-600 via-brand-700 to-indigo-700 px-6 py-5">
+        <div className="flex items-center gap-2"><Icons.Cart cls="w-6 h-6 text-white"/><h2 className="text-white font-extrabold text-lg">Record New Sale</h2></div>
+        <p className="text-brand-200 text-xs mt-1">Fill in customer & product details · LKR 🇱🇰</p>
+      </div>
+      <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        {/* Customer Details */}
+        <div className="bg-gray-50 rounded-xl p-4 space-y-4">
+          <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider">👤 Customer Details</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">Full Name *</label>
+              <input value={customer} onChange={e=>setCustomer(e.target.value)} placeholder="e.g. Kamal Perera" className={inputCls('customer')}/>
+              {errors.customer&&<p className="mt-1 text-xs text-red-500">{errors.customer}</p>}
+            </div>
+            <div className="relative">
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">📱 Phone *</label>
+              <input value={phone} onChange={e=>handlePhoneChange(e.target.value)} onFocus={()=>suggestions.length>0&&setShowSuggestions(true)} placeholder="e.g. 0771234567" maxLength={10} className={inputCls('phone')}/>
+              {errors.phone&&<p className="mt-1 text-xs text-red-500">{errors.phone}</p>}
+              {showSuggestions&&(
+                <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-white border-2 border-brand-200 rounded-xl shadow-xl overflow-hidden">
+                  <p className="px-3 py-1.5 text-[10px] font-bold text-gray-400 bg-gray-50">Previous Customers</p>
+                  {suggestions.map((s,i)=>(
+                    <button key={i} type="button" onClick={()=>selectSuggestion(s)} className="w-full text-left px-3 py-2 text-xs hover:bg-brand-50 transition border-t border-gray-100">
+                      <span className="font-bold">{s.customer}</span> <span className="text-gray-400">· {s.phone}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div>
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">🚗 Vehicle (optional)</label>
+              <input value={vehicle} onChange={e=>setVehicle(e.target.value)} placeholder="e.g. CAB-1234" className="w-full rounded-xl border-2 border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-brand-500 transition"/>
+            </div>
+            <div>
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">📍 District</label>
+              <select value={district} onChange={e=>setDistrict(e.target.value)} className="w-full rounded-xl border-2 border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-brand-500 transition cursor-pointer">
+                <option value="">Select district</option>
+                {SL_DISTRICTS.map(d=><option key={d} value={d}>{d}</option>)}
+              </select>
+            </div>
+          </div>
+        </div>
+        {/* Product Selection */}
+        <div className="bg-gray-50 rounded-xl p-4 space-y-4">
+          <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider">📦 Product Selection</h3>
+          <div>
+            <label className="block text-sm font-bold text-gray-700 mb-1.5">Select Product *</label>
+            <select value={productId} onChange={e=>setProductId(e.target.value)} className={`${inputCls('productId')} cursor-pointer`}>
+              <option value="">— Choose a product —</option>
+              <optgroup label="🛞 Tyres">{availableTyres.map(p=><option key={p.id} value={p.id}>{p.id} · {p.name} ({p.brand} · {p.size}) — Rs. {p.price.toLocaleString()} [{p.stock} left]</option>)}</optgroup>
+              <optgroup label="🔋 Batteries">{availableBatteries.map(p=><option key={p.id} value={p.id}>{p.id} · {p.name} ({p.brand} · {p.specs}) — Rs. {p.price.toLocaleString()} [{p.stock} left]</option>)}</optgroup>
+            </select>
+            {errors.productId&&<p className="mt-1 text-xs text-red-500">{errors.productId}</p>}
+          </div>
+          {selectedProduct&&(
+            <div className="p-4 bg-gradient-to-r from-brand-50 to-indigo-50 rounded-xl border border-brand-100 fade-in">
+              <div className="flex flex-col sm:flex-row items-start gap-3">
+                <span className="text-3xl">{selectedProduct.category==='Tyre'?'🛞':'🔋'}</span>
+                <div className="flex-1">
+                  <p className="font-extrabold text-gray-800">{selectedProduct.name} <span className="px-2 py-0.5 rounded-full bg-gray-800 text-white text-[9px] font-bold">{selectedProduct.type}</span></p>
+                  <p className="text-xs text-gray-500 mt-0.5">{selectedProduct.brand} · {selectedProduct.size||selectedProduct.specs}</p>
+                  <div className="flex flex-wrap gap-3 mt-2">
+                    <span className="text-xs text-blue-600 font-bold">🛡️ {selectedProduct.warranty} months warranty</span>
+                    <span className="text-xs text-green-600 font-bold">📦 {selectedProduct.stock} in stock</span>
+                    <span className="text-xs text-purple-600 font-bold">💰 Profit: Rs. {(selectedProduct.price-selectedProduct.costPrice).toLocaleString()}</span>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-extrabold text-brand-600">Rs. {selectedProduct.price.toLocaleString()}</p>
+                  <p className="text-xs text-gray-400">per unit</p>
+                </div>
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">🔢 Quantity *</label>
+              <input type="number" min="1" value={quantity} onChange={e=>setQuantity(e.target.value)} placeholder="Qty" className={inputCls('quantity')}/>
+              {errors.quantity&&<p className="mt-1 text-xs text-red-500">{errors.quantity}</p>}
+            </div>
+            <div>
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">🏷️ Discount</label>
+              <div className="flex gap-1">
+                <select value={discountType} onChange={e=>setDiscountType(e.target.value)} className="rounded-l-xl border-2 border-r-0 border-gray-200 px-2 py-3 text-xs font-bold outline-none bg-gray-50 cursor-pointer">
+                  <option value="percent">%</option><option value="fixed">Rs.</option>
+                </select>
+                <input type="number" min="0" value={discountValue} onChange={e=>setDiscountValue(e.target.value)} placeholder={discountType==='percent'?'e.g. 5':'e.g. 500'} className="flex-1 rounded-r-xl border-2 border-gray-200 px-3 py-3 text-sm outline-none focus:border-brand-500 transition"/>
+              </div>
+              {errors.discount&&<p className="mt-1 text-xs text-red-500">{errors.discount}</p>}
+            </div>
+            <div>
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">💳 Payment</label>
+              <select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)} className="w-full rounded-xl border-2 border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-brand-500 transition cursor-pointer">
+                <option value="Cash">💵 Cash</option><option value="Card">💳 Card</option><option value="Bank Transfer">🏦 Bank Transfer</option>
+                <option value="Online">📲 Online (FriMi/eZ Cash)</option><option value="Cheque">📝 Cheque</option><option value="Credit">📋 Credit</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <div className="w-full p-4 bg-gray-900 rounded-xl text-white">
+                <p className="text-[10px] font-bold uppercase tracking-wider opacity-60">Total (LKR)</p>
+                {discountAmount>0&&<p className="text-xs line-through opacity-40">Rs. {subtotal.toLocaleString()}</p>}
+                <p className="text-2xl font-extrabold">{formatLKR(finalTotal)}</p>
+                {discountAmount>0&&<p className="text-[10px] text-green-400">Saved Rs. {discountAmount.toLocaleString()}</p>}
+              </div>
+            </div>
+          </div>
+        </div>
+        <button type="submit" className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-brand-600 to-indigo-600 px-6 py-4 text-sm font-extrabold text-white shadow-lg hover:from-brand-700 hover:to-indigo-700 active:scale-[.98] transition-all duration-200">
+          <Icons.Cart cls="w-5 h-5"/> Complete Sale & Update Stock
+        </button>
+      </form>
+
+      <ConfirmDialog open={showConfirm} title="✅ Confirm Sale" type="success"
+        message={`${customer} ට ${selectedProduct?.name||''} ×${quantity} විකුණන්න? Total: ${formatLKR(finalTotal)}`}
+        confirmText="Confirm Sale" cancelText="Go Back"
+        onConfirm={confirmSale} onCancel={()=>setShowConfirm(false)}/>
+
+      <ReceiptModal open={showReceipt} onClose={()=>setShowReceipt(false)}
+        sale={lastSale} product={lastSale?products.find(p=>p.id===lastSale.productId):null}/>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   SALES REPORT — WITH DATE FILTERS
+   ═══════════════════════════════════════ */
+const SalesReport=({sales,products})=>{
+  const [search,setSearch]=useState('');
+  const [filterCat,setFilterCat]=useState('All');
+  const [filterPayment,setFilterPayment]=useState('All');
+  const [dateRange,setDateRange]=useState('all');
+
+  const paymentMethods=useMemo(()=>['All',...new Set(sales.map(s=>s.paymentMethod))],[sales]);
+
+  const filtered=useMemo(()=>{
+    const now=new Date();
+    const startOfDay=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+    const startOfWeek=new Date(startOfDay);startOfWeek.setDate(startOfWeek.getDate()-startOfWeek.getDay());
+    const startOfMonth=new Date(now.getFullYear(),now.getMonth(),1);
+    const startOfLastMonth=new Date(now.getFullYear(),now.getMonth()-1,1);
+    const endOfLastMonth=new Date(now.getFullYear(),now.getMonth(),0);
+
+    return sales.filter(s=>{
+      const prod=products.find(p=>p.id===s.productId);
+      const matchSearch=s.customer.toLowerCase().includes(search.toLowerCase())||s.saleId.toLowerCase().includes(search.toLowerCase())||(prod&&prod.name.toLowerCase().includes(search.toLowerCase()));
+      const matchCat=filterCat==='All'||(prod&&prod.category===filterCat);
+      const matchPayment=filterPayment==='All'||s.paymentMethod===filterPayment;
+      let matchDate=true;
+      if(dateRange!=='all'){
+        const sd=new Date(s.rawDate);
+        if(dateRange==='today') matchDate=sd>=startOfDay;
+        else if(dateRange==='week') matchDate=sd>=startOfWeek;
+        else if(dateRange==='month') matchDate=sd>=startOfMonth;
+        else if(dateRange==='lastmonth') matchDate=sd>=startOfLastMonth&&sd<=endOfLastMonth;
+      }
+      return matchSearch&&matchCat&&matchPayment&&matchDate;
+    });
+  },[sales,products,search,filterCat,filterPayment,dateRange]);
+
+  const totalFiltered=filtered.reduce((a,s)=>a+s.total,0);
+  const totalDiscount=filtered.reduce((a,s)=>a+(s.discount||0),0);
+  const totalProfit=filtered.reduce((a,s)=>{
+    const p=products.find(pp=>pp.id===s.productId);
+    return a+(p?(p.price-p.costPrice)*s.quantity-(s.discount||0):0);
+  },0);
+
+  const exportCSV=()=>{
+    const header='Sale ID,Date,Time,Customer,Phone,Vehicle,District,Product,Brand,Qty,Unit Price,Discount,Total,Payment,Warranty Expiry\n';
+    const rows=filtered.map(s=>{
+      const p=products.find(pp=>pp.id===s.productId)||{};
+      return`${s.saleId},${s.date},${s.time},"${s.customer}",${s.phone},"${s.vehicle}","${s.district}","${p.name}",${p.brand},${s.quantity},${p.price},${s.discount||0},${s.total},${s.paymentMethod},${s.warrantyExpiry}`;
+    }).join('\n');
+    const blob=new Blob([header+rows],{type:'text/csv'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=url;a.download=`TyreBattPro_Sales_${new Date().toISOString().slice(0,10)}.csv`;a.click();
+  };
+
+  return(
+    <div className="space-y-4 fade-in">
+      <div className="flex flex-col lg:flex-row gap-3 items-start lg:items-center justify-between">
+        <div className="relative flex-1 max-w-md">
+          <Icons.Search cls="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search customer, sale ID, product..."
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl border-2 border-gray-200 text-sm focus:border-brand-500 outline-none transition"/>
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          {[{id:'all',l:'All Time'},{id:'today',l:'Today'},{id:'week',l:'This Week'},{id:'month',l:'This Month'},{id:'lastmonth',l:'Last Month'}].map(d=>(
+            <button key={d.id} onClick={()=>setDateRange(d.id)} className={`px-3 py-2 rounded-lg text-xs font-bold transition ${dateRange===d.id?'bg-brand-600 text-white':'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>{d.l}</button>
+          ))}
+        </div>
+      </div>
+      <div className="flex gap-2 flex-wrap">
+        {['All','Tyre','Battery'].map(f=>(
+          <button key={f} onClick={()=>setFilterCat(f)} className={`px-3 py-2 rounded-lg text-xs font-bold transition ${filterCat===f?'bg-gray-800 text-white':'bg-gray-100 text-gray-600'}`}>{f}</button>
+        ))}
+        <select value={filterPayment} onChange={e=>setFilterPayment(e.target.value)} className="px-3 py-2 rounded-lg text-xs font-bold border border-gray-200 outline-none cursor-pointer">
+          {paymentMethods.map(pm=><option key={pm} value={pm}>{pm==='All'?'All Payments':pm}</option>)}
+        </select>
+        {sales.length>0&&<button onClick={exportCSV} className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-green-600 text-white hover:bg-green-700 transition"><Icons.Download/>Export CSV</button>}
+      </div>
+
+      {filtered.length>0&&(
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="bg-brand-50 border border-brand-200 rounded-xl px-4 py-3 text-center">
+            <p className="text-[10px] text-brand-600 font-bold uppercase">Sales</p><p className="text-xl font-extrabold text-brand-700">{filtered.length}</p></div>
+          <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3 text-center">
+            <p className="text-[10px] text-green-600 font-bold uppercase">Revenue</p><p className="text-lg font-extrabold text-green-700">{formatLKRShort(totalFiltered)}</p></div>
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 text-center">
+            <p className="text-[10px] text-emerald-600 font-bold uppercase">Profit</p><p className="text-lg font-extrabold text-emerald-700">{formatLKRShort(totalProfit)}</p></div>
+          <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-center">
+            <p className="text-[10px] text-amber-600 font-bold uppercase">Items</p><p className="text-xl font-extrabold text-amber-700">{filtered.reduce((a,s)=>a+s.quantity,0)}</p></div>
+          <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-center">
+            <p className="text-[10px] text-red-600 font-bold uppercase">Discounts</p><p className="text-lg font-extrabold text-red-700">{formatLKRShort(totalDiscount)}</p></div>
+        </div>
+      )}
+
+      {filtered.length===0?(
+        <div className="text-center py-16 bg-white rounded-2xl shadow border border-gray-100">
+          <Icons.Chart cls="w-12 h-12 mx-auto text-gray-300 mb-3"/><p className="text-gray-400 font-bold">No sales found</p>
+        </div>
+      ):(
+        <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-gradient-to-r from-gray-800 to-gray-900 text-white text-[11px]">
+                  <th className="px-3 py-3 text-left">Sale ID</th><th className="px-3 py-3 text-left">Date</th>
+                  <th className="px-3 py-3 text-left">Customer</th><th className="px-3 py-3 text-left">Product</th>
+                  <th className="px-3 py-3 text-center">Qty</th><th className="px-3 py-3 text-right">Discount</th>
+                  <th className="px-3 py-3 text-right">Total (LKR)</th><th className="px-3 py-3 text-center">Payment</th>
+                  <th className="px-3 py-3 text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((s,i)=>{
+                  const prod=products.find(p=>p.id===s.productId)||{};
+                  return(
+                    <tr key={s.saleId} className={`border-t border-gray-100 hover:bg-brand-50 transition ${i%2===0?'':'bg-gray-50/50'}`}>
+                      <td className="px-3 py-3 font-bold text-brand-600 font-mono text-xs">{s.saleId}</td>
+                      <td className="px-3 py-3 text-xs text-gray-500"><p>{s.date}</p><p className="text-gray-400">{s.time}</p></td>
+                      <td className="px-3 py-3"><p className="font-bold text-gray-800 text-xs">{s.customer}</p><p className="text-[10px] text-gray-400">📱 {s.phone}</p>{s.vehicle&&<p className="text-[10px] text-gray-400">🚗 {s.vehicle}</p>}</td>
+                      <td className="px-3 py-3"><p className="text-xs font-semibold text-gray-700">{prod.name}</p><p className="text-[10px] text-gray-400">{prod.brand} · {prod.size||prod.specs}</p></td>
+                      <td className="px-3 py-3 text-center font-extrabold text-gray-800">{s.quantity}</td>
+                      <td className="px-3 py-3 text-right text-xs text-red-500 font-bold">{(s.discount||0)>0?`-Rs.${s.discount.toLocaleString()}`:'-'}</td>
+                      <td className="px-3 py-3 text-right font-extrabold text-green-700">Rs. {s.total.toLocaleString()}</td>
+                      <td className="px-3 py-3 text-center"><span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 text-[10px] font-bold">{s.paymentMethod}</span></td>
+                      <td className="px-3 py-3 text-center">
+                        <button onClick={()=>openWhatsApp(s.phone,`Hi ${s.customer}! Your purchase ref: ${s.saleId}. Thank you! - TyreBattPro 🇱🇰`)} className="p-1.5 rounded-lg hover:bg-green-100 transition" title="WhatsApp">
+                          <Icons.WhatsApp cls="w-4 h-4 text-green-600"/>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-gray-900 text-white font-bold text-xs">
+                  <td colSpan="4" className="px-3 py-3">GRAND TOTAL</td>
+                  <td className="px-3 py-3 text-center">{filtered.reduce((a,s)=>a+s.quantity,0)}</td>
+                  <td className="px-3 py-3 text-right">-Rs. {totalDiscount.toLocaleString()}</td>
+                  <td className="px-3 py-3 text-right text-base">Rs. {totalFiltered.toLocaleString()}</td>
+                  <td colSpan="2"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   WARRANTY TRACKER — WITH WHATSAPP
+   ═══════════════════════════════════════ */
+const WarrantyTracker=({sales,products})=>{
+  const [search,setSearch]=useState('');
+  const [statusFilter,setStatusFilter]=useState('All');
+
+  const warrantyData=useMemo(()=>{
+    return sales.map(s=>{
+      const prod=products.find(p=>p.id===s.productId)||{};
+      const saleDate=new Date(s.rawDate);const expiryDate=new Date(saleDate);
+      expiryDate.setMonth(expiryDate.getMonth()+(prod.warranty||0));
+      const now=new Date();const daysLeft=Math.ceil((expiryDate-now)/(1000*60*60*24));
+      const totalDays=Math.ceil((expiryDate-saleDate)/(1000*60*60*24));
+      const usedPct=Math.min(Math.max(((totalDays-daysLeft)/totalDays)*100,0),100);
+      let status='active';if(daysLeft<=0) status='expired';else if(daysLeft<=90) status='expiring';
+      return{...s,prod,expiryDateStr:expiryDate.toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'}),daysLeft,usedPct,status,monthsLeft:Math.max(0,Math.ceil(daysLeft/30))};
+    });
+  },[sales,products]);
+
+  const filtered=warrantyData.filter(w=>{
+    const matchSearch=w.customer.toLowerCase().includes(search.toLowerCase())||w.saleId.toLowerCase().includes(search.toLowerCase())||w.prod.name?.toLowerCase().includes(search.toLowerCase());
+    const matchStatus=statusFilter==='All'||w.status===statusFilter;
+    return matchSearch&&matchStatus;
+  });
+
+  const active=warrantyData.filter(w=>w.status==='active').length;
+  const expiring=warrantyData.filter(w=>w.status==='expiring').length;
+  const expired=warrantyData.filter(w=>w.status==='expired').length;
+
+  return(
+    <div className="space-y-5 fade-in">
+      <div className="grid grid-cols-3 gap-4">
+        <button onClick={()=>setStatusFilter(statusFilter==='active'?'All':'active')} className={`border-2 rounded-xl p-4 text-center transition ${statusFilter==='active'?'border-green-500 bg-green-50 ring-2 ring-green-200':'border-green-200 bg-green-50 hover:border-green-400'}`}>
+          <p className="text-2xl font-extrabold text-green-600">{active}</p><p className="text-xs font-bold text-green-700 uppercase">✅ Active</p></button>
+        <button onClick={()=>setStatusFilter(statusFilter==='expiring'?'All':'expiring')} className={`border-2 rounded-xl p-4 text-center transition ${statusFilter==='expiring'?'border-amber-500 bg-amber-50 ring-2 ring-amber-200':'border-amber-200 bg-amber-50 hover:border-amber-400'}`}>
+          <p className="text-2xl font-extrabold text-amber-600">{expiring}</p><p className="text-xs font-bold text-amber-700 uppercase">⏰ Expiring</p></button>
+        <button onClick={()=>setStatusFilter(statusFilter==='expired'?'All':'expired')} className={`border-2 rounded-xl p-4 text-center transition ${statusFilter==='expired'?'border-red-500 bg-red-50 ring-2 ring-red-200':'border-red-200 bg-red-50 hover:border-red-400'}`}>
+          <p className="text-2xl font-extrabold text-red-600">{expired}</p><p className="text-xs font-bold text-red-700 uppercase">❌ Expired</p></button>
+      </div>
+      <div className="relative max-w-md">
+        <Icons.Search cls="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>
+        <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search..." className="w-full pl-10 pr-4 py-2.5 rounded-xl border-2 border-gray-200 text-sm focus:border-brand-500 outline-none transition"/>
+      </div>
+      {filtered.length===0?(
+        <div className="text-center py-12 bg-white rounded-2xl shadow border border-gray-100"><Icons.Shield cls="w-12 h-12 mx-auto text-gray-300 mb-3"/><p className="text-gray-400 font-bold">No warranty records found</p></div>
+      ):(
+        <div className="space-y-3">
+          {filtered.map(w=>{
+            const ss={active:{bg:'border-green-200 bg-white',badge:'bg-green-100 text-green-700',bar:'bg-green-500',label:`${w.monthsLeft} months remaining`},
+              expiring:{bg:'border-amber-300 bg-amber-50',badge:'bg-amber-100 text-amber-700',bar:'bg-amber-500',label:`⏰ ${w.daysLeft} days remaining`},
+              expired:{bg:'border-red-300 bg-red-50',badge:'bg-red-100 text-red-700',bar:'bg-red-500',label:'Warranty expired'}}[w.status];
+            return(
+              <div key={w.saleId} className={`rounded-xl border-2 ${ss.bg} p-4 hover:shadow-lg transition-all`}>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-mono font-bold text-gray-400">{w.saleId}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${ss.badge}`}>{w.status.toUpperCase()}</span>
+                    </div>
+                    <p className="text-sm font-bold text-gray-800 mt-1">{w.customer}</p>
+                    <p className="text-[11px] text-gray-500">{w.prod.name} · {w.prod.brand}</p>
+                    <p className="text-[11px] text-gray-400">📱 {w.phone} {w.vehicle?`· 🚗 ${w.vehicle}`:''}</p>
+                    <p className="text-xs text-gray-600 font-medium mt-1">{ss.label}</p>
+                  </div>
+                  <div className="flex items-center gap-2 sm:flex-col">
+                    <div className="sm:text-right">
+                      <p className="text-[10px] text-gray-400">Expires: {w.expiryDateStr}</p>
+                      <div className="mt-1 h-2.5 bg-gray-200 rounded-full overflow-hidden w-32">
+                        <div className={`h-full rounded-full ${ss.bar}`} style={{width:`${w.usedPct}%`}}></div>
+                      </div>
+                    </div>
+                    {w.status==='expiring'&&(
+                      <button onClick={()=>openWhatsApp(w.phone,`Hi ${w.customer}! 🛡️ Your warranty for ${w.prod.name} (${w.prod.brand}) is expiring in ${w.daysLeft} days (${w.expiryDateStr}). Visit us for renewal/checkup. - TyreBattPro 🇱🇰`)}
+                        className="flex items-center gap-1 px-3 py-1.5 bg-green-600 text-white text-[10px] font-bold rounded-lg hover:bg-green-700 transition">
+                        <Icons.WhatsApp cls="w-3.5 h-3.5"/>Notify
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   RETURNS / REFUND PANEL
+   ═══════════════════════════════════════ */
+const ReturnsPanel=({sales,products,returns,onReturn})=>{
+  const [saleId,setSaleId]=useState('');
+  const [reason,setReason]=useState('');
+  const [errors,setErrors]=useState({});
+  const [confirmReturn,setConfirmReturn]=useState(null);
+
+  const foundSale=sales.find(s=>s.saleId===saleId.trim().toUpperCase());
+  const foundProduct=foundSale?products.find(p=>p.id===foundSale.productId):null;
+  const alreadyReturned=foundSale?returns.some(r=>r.saleId===foundSale.saleId):false;
+
+  const handleSubmit=(e)=>{
+    e.preventDefault();
+    const er={};
+    if(!saleId.trim()) er.saleId='Enter a Sale ID';
+    else if(!foundSale) er.saleId='Sale ID not found';
+    else if(alreadyReturned) er.saleId='This sale has already been returned';
+    if(!reason.trim()) er.reason='Enter return reason';
+    setErrors(er);
+    if(Object.keys(er).length===0) setConfirmReturn(foundSale);
+  };
+
+  const processReturn=()=>{
+    onReturn({saleId:foundSale.saleId,productId:foundSale.productId,customer:foundSale.customer,phone:foundSale.phone,quantity:foundSale.quantity,refundAmount:foundSale.total,reason:reason.trim()});
+    setSaleId('');setReason('');setConfirmReturn(null);
+  };
+
+  return(
+    <div className="fade-in space-y-6">
+      <div className="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden">
+        <div className="bg-gradient-to-r from-orange-500 to-red-500 px-6 py-4">
+          <div className="flex items-center gap-2 text-white"><Icons.Undo cls="w-5 h-5"/><h2 className="font-bold text-lg">Process Return / Refund</h2></div>
+          <p className="text-orange-100 text-xs mt-0.5">Enter the Sale ID to process a return 🇱🇰</p>
+        </div>
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">Sale ID *</label>
+              <input value={saleId} onChange={e=>setSaleId(e.target.value)} placeholder="e.g. S0001" className={`w-full rounded-xl border-2 px-4 py-3 text-sm outline-none transition ${errors.saleId?'border-red-400 bg-red-50':'border-gray-200 focus:border-brand-500'}`}/>
+              {errors.saleId&&<p className="mt-1 text-xs text-red-500">{errors.saleId}</p>}
+            </div>
+            <div>
+              <label className="block text-sm font-bold text-gray-700 mb-1.5">Reason *</label>
+              <input value={reason} onChange={e=>setReason(e.target.value)} placeholder="e.g. Defective product" className={`w-full rounded-xl border-2 px-4 py-3 text-sm outline-none transition ${errors.reason?'border-red-400 bg-red-50':'border-gray-200 focus:border-brand-500'}`}/>
+              {errors.reason&&<p className="mt-1 text-xs text-red-500">{errors.reason}</p>}
+            </div>
+          </div>
+          {foundSale&&!alreadyReturned&&(
+            <div className="p-4 bg-orange-50 rounded-xl border border-orange-200 fade-in">
+              <p className="text-sm font-bold text-gray-800">Found: {foundSale.customer} — {foundProduct?.name} ×{foundSale.quantity}</p>
+              <p className="text-xs text-gray-500">Date: {foundSale.date} · Total: {formatLKR(foundSale.total)} · Payment: {foundSale.paymentMethod}</p>
+              <p className="text-xs text-red-600 font-bold mt-1">Refund Amount: {formatLKR(foundSale.total)}</p>
+            </div>
+          )}
+          <button type="submit" className="w-full py-3 rounded-xl bg-red-600 text-white font-bold text-sm hover:bg-red-700 transition">
+            🔄 Process Return
+          </button>
+        </form>
+      </div>
+      {/* Return History */}
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-5">
+        <h3 className="text-sm font-bold text-gray-800 mb-4">🔄 Return History ({returns.length})</h3>
+        {returns.length===0?(
+          <p className="text-center text-gray-400 py-8 text-sm">No returns processed yet</p>
+        ):(
+          <div className="space-y-2">
+            {returns.map((r,i)=>{
+              const prod=products.find(p=>p.id===r.productId)||{};
+              return(
+                <div key={i} className="flex items-center gap-3 p-3 rounded-lg border border-red-100 bg-red-50">
+                  <span className="text-lg">🔄</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-bold text-gray-800">{r.customer} — {prod.name} ×{r.quantity}</p>
+                    <p className="text-[10px] text-gray-500">Sale: {r.saleId} · Reason: {r.reason} · {r.date}</p>
+                  </div>
+                  <span className="text-sm font-bold text-red-600">-{formatLKR(r.refundAmount)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <ConfirmDialog open={!!confirmReturn} title="🔄 Confirm Return?" type="danger"
+        message={`${confirmReturn?.customer} ගෙන් ${foundProduct?.name} ×${confirmReturn?.quantity} return කරන්න? Rs. ${confirmReturn?.total?.toLocaleString()} refund වෙනවා. Stock ආපහු update වෙනවා.`}
+        confirmText="Process Return" cancelText="Cancel"
+        onConfirm={processReturn} onCancel={()=>setConfirmReturn(null)}/>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   ALERTS PANEL
+   ═══════════════════════════════════════ */
+const AlertsPanel=({products,sales})=>{
+  const lowStock=products.filter(p=>p.stock<=p.minStock&&p.stock>0);
+  const outOfStock=products.filter(p=>p.stock===0);
+  const warrantyExpiring=useMemo(()=>sales.filter(s=>{
+    const prod=products.find(p=>p.id===s.productId);
+    if(!prod) return false;
+    const exp=new Date(s.rawDate);exp.setMonth(exp.getMonth()+prod.warranty);
+    const days=Math.ceil((exp-new Date())/(1000*60*60*24));
+    return days>0&&days<=90;
+  }).map(s=>{
+    const prod=products.find(p=>p.id===s.productId)||{};
+    const exp=new Date(s.rawDate);exp.setMonth(exp.getMonth()+prod.warranty);
+    return{...s,prod,daysLeft:Math.ceil((exp-new Date())/(1000*60*60*24))};
+  }),[sales,products]);
+
+  const allAlerts=[
+    ...outOfStock.map(p=>({type:'critical',icon:'🚨',title:`OUT OF STOCK: ${p.name}`,desc:`${p.brand} · ${p.id}`,phone:null})),
+    ...lowStock.map(p=>({type:'warning',icon:'⚠️',title:`Low Stock: ${p.name}`,desc:`Only ${p.stock} remaining (min: ${p.minStock})`,phone:null})),
+    ...warrantyExpiring.map(w=>({type:'info',icon:'🛡️',title:`Warranty expiring: ${w.customer}`,desc:`${w.prod.name} · ${w.daysLeft} days left`,phone:w.phone,customer:w.customer,prodName:w.prod.name,daysLeft:w.daysLeft})),
+  ];
+
+  return(
+    <div className="fade-in space-y-4">
+      <div className="flex items-center gap-3 bg-white rounded-xl p-4 border border-gray-200">
+        <div className={`w-12 h-12 rounded-full flex items-center justify-center ${allAlerts.length>0?'bg-red-100':'bg-green-100'}`}>
+          {allAlerts.length>0?<Icons.Bell cls="w-6 h-6 text-red-600"/>:<Icons.Check cls="w-6 h-6 text-green-600"/>}
+        </div>
+        <div>
+          <p className="font-extrabold text-gray-800 text-lg">{allAlerts.length} Active Alerts</p>
+          <p className="text-xs text-gray-400">{outOfStock.length} critical · {lowStock.length} warnings · {warrantyExpiring.length} warranty</p>
+        </div>
+      </div>
+      {allAlerts.length===0?(
+        <div className="text-center py-16 bg-white rounded-2xl shadow border border-gray-100"><span className="text-6xl">🎉</span><p className="text-gray-600 font-bold text-lg mt-4">All Clear! 🇱🇰</p></div>
+      ):(
+        <div className="space-y-3">{allAlerts.map((a,i)=>{
+          const styles={critical:'border-l-red-500 bg-red-50',warning:'border-l-amber-500 bg-amber-50',info:'border-l-blue-500 bg-blue-50'}[a.type];
+          return(
+            <div key={i} className={`flex items-center gap-3 p-4 rounded-xl border-l-4 ${styles} transition fade-in`}>
+              <span className="text-2xl flex-shrink-0">{a.icon}</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-gray-800">{a.title}</p>
+                <p className="text-xs text-gray-500">{a.desc}</p>
+              </div>
+              {a.phone&&(
+                <button onClick={()=>openWhatsApp(a.phone,`Hi ${a.customer}! Your warranty for ${a.prodName} expires in ${a.daysLeft} days. Visit TyreBattPro for checkup! 🇱🇰`)}
+                  className="flex items-center gap-1 px-3 py-1.5 bg-green-600 text-white text-[10px] font-bold rounded-lg hover:bg-green-700 transition flex-shrink-0">
+                  <Icons.WhatsApp cls="w-3.5 h-3.5"/>WhatsApp
+                </button>
+              )}
+            </div>
+          );
+        })}</div>
+      )}
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   RESTOCK PANEL
+   ═══════════════════════════════════════ */
+const RestockPanel=({products,onRestock})=>{
+  const [restockQty,setRestockQty]=useState({});
+  const [restockFilter,setRestockFilter]=useState('low');
+  const needsRestock=products.filter(p=>p.stock<=p.minStock);
+  const displayProducts=restockFilter==='low'?needsRestock:restockFilter==='tyres'?products.filter(p=>p.category==='Tyre'):restockFilter==='batteries'?products.filter(p=>p.category==='Battery'):products;
+
+  const handleRestock=(id)=>{const qty=Number(restockQty[id]||0);if(qty<1) return;onRestock(id,qty);setRestockQty(prev=>({...prev,[id]:''}));};
+  const handleRestockAllLow=()=>{needsRestock.forEach(p=>{const qty=Number(restockQty[p.id])||(p.minStock*3-p.stock);if(qty>0) onRestock(p.id,qty)});setRestockQty({})};
+
+  return(
+    <div className="fade-in space-y-5">
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
+        <div className="bg-gradient-to-r from-indigo-600 to-purple-600 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-white"><Icons.Refresh cls="w-5 h-5"/><h2 className="font-bold text-lg">Restock Inventory</h2></div>
+            <p className="text-indigo-200 text-xs mt-0.5">Add stock to products 🇱🇰</p>
+          </div>
+          {needsRestock.length>0&&<button onClick={handleRestockAllLow} className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/20 text-white text-xs font-bold hover:bg-white/30 transition border border-white/20"><Icons.Plus cls="w-3.5 h-3.5"/>Auto-Restock All Low</button>}
+        </div>
+        <div className="p-5 space-y-4">
+          <div className="flex gap-2 flex-wrap">
+            {[{id:'low',l:`⚠️ Low (${needsRestock.length})`},{id:'all',l:'📦 All'},{id:'tyres',l:'🛞 Tyres'},{id:'batteries',l:'🔋 Batteries'}].map(f=>(
+              <button key={f.id} onClick={()=>setRestockFilter(f.id)} className={`px-3 py-2 rounded-lg text-xs font-bold transition ${restockFilter===f.id?'bg-indigo-600 text-white':'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>{f.l}</button>
+            ))}
+          </div>
+          {displayProducts.length===0?<div className="text-center py-10 text-gray-400"><Icons.Check cls="w-10 h-10 mx-auto mb-2 text-green-400"/><p className="font-medium">All healthy! 🇱🇰</p></div>
+          :<div className="space-y-2">{displayProducts.map(p=>{
+            const isLow=p.stock<=p.minStock;const suggested=Math.max(p.minStock*3-p.stock,1);
+            const restockCost=(Number(restockQty[p.id])||0)*(p.costPrice||p.price);
+            return(
+              <div key={p.id} className={`flex flex-col sm:flex-row sm:items-center gap-3 p-4 rounded-xl border-2 transition ${p.stock===0?'border-red-300 bg-red-50':isLow?'border-amber-300 bg-amber-50':'border-gray-200 bg-gray-50'}`}>
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <span className="text-2xl flex-shrink-0">{p.category==='Tyre'?'🛞':'🔋'}</span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-gray-800">{p.name} <span className="text-[9px] bg-gray-200 rounded px-1 text-gray-600">{p.type}</span></p>
+                    <p className="text-xs text-gray-500">{p.brand} · {p.id}</p>
+                    <div className="flex items-center gap-3 mt-1">
+                      <span className={`text-xs font-bold ${p.stock===0?'text-red-600':isLow?'text-amber-600':'text-green-600'}`}>Stock: {p.stock}</span>
+                      <span className="text-xs text-gray-400">Min: {p.minStock}</span>
+                      <span className="text-xs text-gray-400">Cost: Rs. {(p.costPrice||p.price).toLocaleString()}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <div>
+                    <input type="number" min="1" placeholder={`Suggest: ${suggested}`} value={restockQty[p.id]||''} onChange={e=>setRestockQty(prev=>({...prev,[p.id]:e.target.value}))}
+                      className="w-32 rounded-lg border-2 border-gray-300 px-3 py-2 text-sm outline-none focus:border-indigo-500 transition bg-white"/>
+                    {restockCost>0&&<p className="text-[10px] text-gray-400 mt-0.5">Cost: Rs. {restockCost.toLocaleString()}</p>}
+                  </div>
+                  <button onClick={()=>handleRestock(p.id)} className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 active:scale-95 transition shadow-md"><Icons.Plus cls="w-3.5 h-3.5"/>Add</button>
+                </div>
+              </div>
+            );
+          })}</div>}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════
+   MAIN APP — GOOGLE SHEETS + LOCALSTORAGE
+   ═══════════════════════════════════════ */
+const App=()=>{
+  const [products,setProducts]=useState([]);
+  const [sales,setSales]=useState([]);
+  const [returns,setReturns]=useState([]);
+  const [activeTab,setActiveTab]=useState('dashboard');
+  const [toast,setToast]=useState(null);
+  const [loading,setLoading]=useState(true);
+  const [syncStatus,setSyncStatus]=useState('syncing');
+  const [lastSync,setLastSync]=useState('');
+
+  const showToast=useCallback((message,type='success')=>{setToast({message,type})},[]);
+
+  /* ═══════════════════════════════════
+     ⭐ LOAD DATA FROM GOOGLE SHEETS
+     ═══════════════════════════════════ */
+  const loadFromSheets=useCallback(async()=>{
+    setSyncStatus('syncing');
+    try{
+      const data=await api.get('getAll');
+      if(data){
+        setProducts(data.products||[]);
+        setSales(data.sales||[]);
+        setReturns(data.returns||[]);
+        localStorage.setItem('tyrebatt_products',JSON.stringify(data.products||[]));
+        localStorage.setItem('tyrebatt_sales',JSON.stringify(data.sales||[]));
+        localStorage.setItem('tyrebatt_returns',JSON.stringify(data.returns||[]));
+        setSyncStatus('synced');
+        setLastSync(new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'}));
+        return true;
+      }else{throw new Error('No data')}
+    }catch(err){
+      console.warn('Sheets failed, using localStorage:',err);
+      try{
+        const lp=localStorage.getItem('tyrebatt_products');
+        const ls=localStorage.getItem('tyrebatt_sales');
+        const lr=localStorage.getItem('tyrebatt_returns');
+        setProducts(lp?JSON.parse(lp):INITIAL_PRODUCTS);
+        setSales(ls?JSON.parse(ls):[]);
+        setReturns(lr?JSON.parse(lr):[]);
+        setSyncStatus('offline');
+      }catch(e){
+        setProducts(INITIAL_PRODUCTS);setSales([]);setReturns([]);
+        setSyncStatus('error');
+      }
+      return false;
+    }
+  },[]);
+
+  useEffect(()=>{loadFromSheets().finally(()=>setLoading(false))},[]);
+
+  /* ═══════════════════════════════════
+     ⭐ MANUAL SYNC
+     ═══════════════════════════════════ */
+  const manualSync=useCallback(async()=>{
+    showToast('🔄 Syncing with Google Sheets...','info');
+    const ok=await loadFromSheets();
+    if(ok) showToast('✅ Data synced from Google Sheets!','success');
+    else showToast('⚠️ Using offline data','warning');
+  },[loadFromSheets,showToast]);
+
+  /* ═══════════════════════════════════
+     ⭐ SAVE TO LOCALSTORAGE (backup)
+     ═══════════════════════════════════ */
+  useEffect(()=>{try{localStorage.setItem('tyrebatt_products',JSON.stringify(products))}catch(e){}},[products]);
+  useEffect(()=>{try{localStorage.setItem('tyrebatt_sales',JSON.stringify(sales))}catch(e){}},[sales]);
+  useEffect(()=>{try{localStorage.setItem('tyrebatt_returns',JSON.stringify(returns))}catch(e){}},[returns]);
+
+  /* ═══════════════════════════════════
+     ALERT COUNT
+     ═══════════════════════════════════ */
+  const alertCount=useMemo(()=>{
+    const lowOrOut=products.filter(p=>p.stock<=p.minStock).length;
+    const warnExp=sales.filter(s=>{
+      const prod=products.find(p=>p.id===s.productId);
+      if(!prod) return false;
+      const exp=new Date(s.rawDate);exp.setMonth(exp.getMonth()+prod.warranty);
+      return Math.ceil((exp-new Date())/(1000*60*60*24))>0&&Math.ceil((exp-new Date())/(1000*60*60*24))<=90;
+    }).length;
+    return lowOrOut+warnExp;
+  },[products,sales]);
+
+  /* ═══════════════════════════════════
+     ⭐ HANDLE SALE + SYNC TO SHEETS
+     ═══════════════════════════════════ */
+  const handleSale=useCallback((data)=>{
+    const product=products.find(p=>p.id===data.productId);
+    if(!product||product.stock<data.quantity){showToast('Insufficient stock!','error');return null;}
+    setProducts(prev=>prev.map(p=>p.id===data.productId?{...p,stock:p.stock-data.quantity}:p));
+    const now=new Date();
+    const warrantyExpiry=new Date(now);warrantyExpiry.setMonth(warrantyExpiry.getMonth()+product.warranty);
+    const saleRecord={
+      saleId:`S${String(sales.length+1).padStart(4,'0')}`,
+      date:now.toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'}),
+      time:now.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:true}),
+      rawDate:now.toISOString(),
+      customer:data.customer,phone:data.phone,vehicle:data.vehicle,district:data.district,
+      productId:data.productId,quantity:data.quantity,total:data.total,
+      discount:data.discount||0,discountType:data.discountType,discountValue:data.discountValue||0,
+      paymentMethod:data.paymentMethod,
+      warrantyExpiry:warrantyExpiry.toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'}),
+    };
+    setSales(prev=>[saleRecord,...prev]);
+    const updatedStock=product.stock-data.quantity;
+    showToast(`✅ Sold ${data.quantity}× ${product.name} to ${data.customer} — ${formatLKR(data.total)}`,'success');
+    if(updatedStock<=0) setTimeout(()=>showToast(`🚨 ${product.name} OUT OF STOCK!`,'error'),900);
+    else if(updatedStock<=product.minStock) setTimeout(()=>showToast(`⚠️ ${product.name} LOW STOCK (${updatedStock})`,'warning'),900);
+    // ⭐ Sync to Google Sheets
+    api.syncInBackground('addSale',{...saleRecord,productId:data.productId,quantity:data.quantity});
+    return saleRecord;
+  },[products,sales,showToast]);
+
+  /* ═══════════════════════════════════
+     ⭐ HANDLE RESTOCK + SYNC
+     ═══════════════════════════════════ */
+  const handleRestock=useCallback((productId,quantity)=>{
+    setProducts(prev=>prev.map(p=>p.id===productId?{...p,stock:p.stock+quantity}:p));
+    const prod=products.find(p=>p.id===productId);
+    showToast(`📥 Restocked ${quantity}× ${prod?.name||productId}`,'info');
+    // ⭐ Sync to Google Sheets
+    api.syncInBackground('restockProduct',{id:productId,quantity:quantity});
+  },[products,showToast]);
+
+  /* ═══════════════════════════════════
+     ⭐ HANDLE ADD PRODUCT + SYNC
+     ═══════════════════════════════════ */
+  const handleAddProduct=useCallback((product)=>{
+    setProducts(prev=>[...prev,product]);
+    showToast(`➕ Added new product: ${product.name} (${product.id})`,'success');
+    // ⭐ Sync to Google Sheets
+    api.syncInBackground('addProduct',product);
+  },[showToast]);
+
+  /* ═══════════════════════════════════
+     ⭐ HANDLE EDIT PRODUCT + SYNC
+     ═══════════════════════════════════ */
+  const handleEditProduct=useCallback((product)=>{
+    setProducts(prev=>prev.map(p=>p.id===product.id?product:p));
+    showToast(`✏️ Updated: ${product.name}`,'info');
+    // ⭐ Sync to Google Sheets
+    api.syncInBackground('updateProduct',product);
+  },[showToast]);
+
+  /* ═══════════════════════════════════
+     ⭐ HANDLE DELETE PRODUCT + SYNC
+     ═══════════════════════════════════ */
+  const handleDeleteProduct=useCallback((productId)=>{
+    const prod=products.find(p=>p.id===productId);
+    setProducts(prev=>prev.filter(p=>p.id!==productId));
+    showToast(`🗑️ Deleted: ${prod?.name||productId}`,'warning');
+    // ⭐ Sync to Google Sheets
+    api.syncInBackground('deleteProduct',{id:productId});
+  },[products,showToast]);
+
+  /* ═══════════════════════════════════
+     ⭐ HANDLE RETURN + SYNC
+     ═══════════════════════════════════ */
+  const handleReturn=useCallback((returnData)=>{
+    const now=new Date();
+    const returnRecord={...returnData,date:now.toLocaleDateString('en-US',{day:'2-digit',month:'short',year:'numeric'}),time:now.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:true})};
+    setReturns(prev=>[returnRecord,...prev]);
+    setProducts(prev=>prev.map(p=>p.id===returnData.productId?{...p,stock:p.stock+returnData.quantity}:p));
+    showToast(`🔄 Return processed: ${returnData.customer} — Refund ${formatLKR(returnData.refundAmount)}`,'info');
+    // ⭐ Sync to Google Sheets
+    api.syncInBackground('addReturn',returnRecord);
+  },[showToast]);
+
+  /* ═══════════════════════════════════
+     RENDER TABS
+     ═══════════════════════════════════ */
+  const renderTab=()=>{
+    switch(activeTab){
+      case 'dashboard':return <Dashboard products={products} sales={sales}/>;
+      case 'catalog':return <ProductCatalog products={products} onAddProduct={handleAddProduct} onEditProduct={handleEditProduct} onDeleteProduct={handleDeleteProduct}/>;
+      case 'sale':return <SaleFormAdvanced products={products} sales={sales} onSale={handleSale}/>;
+      case 'sales':return <SalesReport sales={sales} products={products}/>;
+      case 'warranty':return <WarrantyTracker sales={sales} products={products}/>;
+      case 'returns':return <ReturnsPanel sales={sales} products={products} returns={returns} onReturn={handleReturn}/>;
+      case 'alerts':return <AlertsPanel products={products} sales={sales}/>;
+      case 'restock':return <RestockPanel products={products} onRestock={handleRestock}/>;
+      default:return <Dashboard products={products} sales={sales}/>;
+    }
+  };
+
+  const tabTitles={dashboard:'📊 Dashboard Overview',catalog:'📦 Product Catalog',sale:'🛒 Record New Sale',sales:'📋 Sales Report',warranty:'🛡️ Warranty Tracker',returns:'🔄 Returns & Refunds',alerts:'🔔 Alerts',restock:'📥 Restock Inventory'};
+
+  /* ═══════════════════════════════════
+     ⭐ SHOW LOADING SCREEN
+     ═══════════════════════════════════ */
+  if(loading) return <LoadingScreen/>;
+
+  return(
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/20 to-slate-100">
+      {toast&&<Toast message={toast.message} type={toast.type} onClose={()=>setToast(null)}/>}
+      <header className="relative overflow-hidden bg-gradient-to-r from-gray-900 via-gray-800 to-gray-900 text-white no-print">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7">
+          <div className="flex flex-col sm:flex-row items-center gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-500 to-indigo-600 shadow-lg relative">
+                <span className="text-2xl">🛞</span><span className="absolute -bottom-1 -right-1 text-sm">🇱🇰</span>
+              </div>
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-black tracking-tight">TyreBatt<span className="text-brand-400">Pro</span></h1>
+                <p className="text-gray-400 text-[10px] font-bold tracking-[.15em] uppercase">Sri Lankan Tyre & Battery Management</p>
+              </div>
+            </div>
+            <div className="sm:ml-auto flex items-center gap-3 flex-wrap justify-center">
+              {alertCount>0&&(
+                <button onClick={()=>setActiveTab('alerts')} className="relative flex items-center gap-1.5 bg-red-500/20 border border-red-500/30 px-3 py-1.5 rounded-full text-xs font-bold text-red-300 hover:bg-red-500/30 transition">
+                  <Icons.Bell cls="w-4 h-4"/>{alertCount} Alert{alertCount!==1?'s':''}<span className="w-2 h-2 rounded-full bg-red-500 pulse-ring"></span>
+                </button>
+              )}
+              {/* ⭐ SYNC STATUS INDICATOR */}
+              <SyncStatus status={syncStatus} lastSync={lastSync} onSync={manualSync}/>
+              <div className="flex items-center gap-2 bg-white/10 backdrop-blur rounded-full px-4 py-2">
+                <span className="text-sm">🇱🇰</span><span className="text-xs font-medium text-gray-300">LKR</span>
+                <span className="w-px h-4 bg-gray-600"></span>
+                <span className="w-2 h-2 rounded-full bg-green-400 pulse-ring"></span>
+                <span className="text-xs font-medium text-gray-300">{new Date().toLocaleDateString('en-US',{weekday:'short',day:'2-digit',month:'short'})}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-5">
+        <NavTabs active={activeTab} onChange={setActiveTab} alertCount={alertCount}/>
+        <div className="flex items-center gap-2 no-print">
+          <div className="w-1 h-6 rounded-full bg-brand-500"></div>
+          <h2 className="text-lg font-extrabold text-gray-800">{tabTitles[activeTab]}</h2>
+        </div>
+        {renderTab()}
+      </main>
+      <footer className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 no-print">
+        <div className="border-t border-gray-200 pt-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-400">
+          <p>&copy; {new Date().getFullYear()} TyreBattPro 🇱🇰 — Sri Lankan Tyre & Battery Shop</p>
+          <p>Google Sheets Database · LKR (Rs.) · {syncStatus==='synced'?'✅ Connected':'⚠️ '+syncStatus}</p>
+        </div>
+      </footer>
+    </div>
+  );
+};
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
